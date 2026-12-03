@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Secrets
+.env
+.env.*
+!.env.example
+!.env.local.example
+
+# Databases and generated data
+*.db
+*.sqlite
+*.sqlite3
+storage/
+uploads/
+renders/
+outputs/
+temp/
+
+# Next.js
+node_modules/
+.next/
+out/
+.turbo/
+
+# Build and editor files
+dist/
+build/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,9 @@
+**/__pycache__
+**/.pytest_cache
+**/*.db
+**/.env
+.venv
+backend/tests
+backend/storage
+backend/demo_storage
+*.tar.gz

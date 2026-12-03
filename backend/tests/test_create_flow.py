@@ -1,0 +1,148 @@
+"""Browser test of the Create dialog: brief -> storyboard -> edit scenes -> timeline -> render."""
+import json
+import threading
+import urllib.request
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+from app.devserver import make_server  # noqa: E402
+from tests.test_editor import ff  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def media(tmp_path_factory):
+    d = tmp_path_factory.mktemp("cmedia")
+    for i, c in enumerate(["red", "green", "blue"]):
+        ff("-f", "lavfi", "-i", f"testsrc2=s=1280x720:rate=1,hue=h={i * 90}", "-frames:v", "1", str(d / f"room{i}.png"))
+    return d
+
+
+@pytest.fixture()
+def app(tmp_path):
+    server, _ = make_server(0, str(tmp_path / "storage"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        yield b
+        b.close()
+
+
+@pytest.fixture()
+def page(browser, app, media):
+    ctx = browser.new_context(viewport={"width": 1400, "height": 900})
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(app + "/editor/")
+    pg.set_input_files("#upload-input", [str(media / f"room{i}.png") for i in range(3)])
+    pg.wait_for_function("document.querySelectorAll('.asset').length >= 3")
+    yield pg
+    assert errors == [], errors
+    ctx.close()
+
+
+def get(app, path):
+    return json.load(urllib.request.urlopen(app + path))
+
+
+def tl(page):
+    return page.evaluate("window.__clipforge.state.tl")
+
+
+def write_storyboard(page, text="Sunny 3-bedroom villa with a pool in Goa", preset="real_estate"):
+    page.click("#btn-create")
+    page.wait_for_selector(".preset")
+    assert page.locator(".preset").count() == 4
+    page.click(f".preset[data-preset={preset}]")
+    page.fill("#brief-text", text)
+    page.click("#brief-go")
+    page.wait_for_selector(".scene")
+
+
+def test_brief_needs_a_description(page):
+    page.click("#btn-create")
+    page.wait_for_selector(".preset")
+    assert page.is_disabled("#brief-go")
+    page.fill("#brief-text", "x")
+    assert page.is_enabled("#brief-go")
+    page.fill("#brief-text", "   ")
+    assert page.is_disabled("#brief-go")
+    assert page.locator(".pick input:checked").count() == 3         # uploaded photos are pre-selected
+
+
+def test_brief_to_rendered_video_in_standard_mode(page, app):
+    write_storyboard(page)
+    assert page.locator(".scene").count() == 3
+    assert page.input_value(".scene >> nth=0 >> .sc-caption") == "Welcome home"
+    assert "Real estate · 16:9 · 3 scenes · 15s" in page.inner_text("#sb-summary")
+    assert page.locator(".scene .sthumb[src]").count() == 3          # every scene got a photo
+
+    # edit text without losing the field, reorder, rewrite with a hint, add and delete scenes
+    page.fill(".scene >> nth=0 >> .sc-caption", "Your private paradise")
+    page.press(".scene >> nth=0 >> .sc-caption", "Tab")
+    page.wait_for_function("window.fetch('/storyboards').then(r => r.json()).then(l => l.length === 1)")
+    sid = get(app, "/storyboards")[0]["id"]
+    assert get(app, f"/storyboards/{sid}")["scenes"][0]["caption"] == "Your private paradise"
+    page.click(".scene >> nth=0 >> [data-act=down]")
+    page.wait_for_function("document.querySelector('.scene .sc-caption').value !== 'Your private paradise'")
+    assert page.input_value(".scene >> nth=1 >> .sc-caption") == "Your private paradise"
+    page.fill(".scene >> nth=2 >> .hint-in", "mention the pool")
+    before = page.input_value(".scene >> nth=2 >> .sc-caption")
+    page.click(".scene >> nth=2 >> [data-act=regen]")
+    page.wait_for_function(f"document.querySelectorAll('.sc-caption')[2].value !== {json.dumps(before)}")
+    assert "mention the pool" in get(app, f"/storyboards/{sid}")["scenes"][2]["visual_prompt"]
+
+    page.click(".scene >> nth=0 >> [data-act=add]")                  # a scene without a photo
+    page.wait_for_selector(".scene >> nth=3")
+    page.click("#build")
+    page.wait_for_function("document.querySelector('#create-error').textContent.includes('no photo')")
+    assert page.locator("dialog[open]").count() == 1                 # stays open and explains
+    page.click(".scene >> nth=1 >> [data-act=del]")
+    page.wait_for_function("document.querySelectorAll('.scene').length === 3")
+
+    page.click("#build")
+    page.wait_for_selector("dialog[open]", state="detached")
+    doc = tl(page)
+    assert doc["aspect_ratio"] == "16:9" and len(doc["clips"]) == 3
+    assert doc["clips"][1]["transition_in"]["type"] == "dissolve"
+    assert any(t["position"] == "top" for t in doc["texts"])
+    page.wait_for_function("document.querySelector('#status').textContent.startsWith('✓')")
+    assert page.locator(".block[data-kind=clip]").count() == 3
+
+    page.click("#btn-preview")
+    page.wait_for_selector(".preview-wrap.ready", timeout=90000)
+    page.wait_for_function("document.querySelector('#player').readyState >= 1")
+    assert page.evaluate("document.querySelector('#player').duration") == pytest.approx(5 * 3 - 0.8 * 2, abs=0.4)
+
+
+def test_ai_mode_generates_clips_then_builds(page, app):
+    write_storyboard(page, "Launch of our budgeting app", preset="social")
+    page.select_option("#sb-mode", "ai")
+    page.wait_for_selector("#gen-clips")
+    assert page.is_disabled("#build")                                 # nothing to build until clips exist
+    assert "$" in page.inner_text("#gen-clips")                       # the cost is shown before you commit
+    page.once("dialog", lambda d: d.accept())      # confirm the cost prompt
+    page.click("#gen-clips")
+    page.wait_for_selector(".chip.running, .chip.queued, .chip.done")
+    page.wait_for_function("!document.querySelector('#build').disabled", timeout=60000)
+    assert page.locator(".chip.done").count() == page.locator(".scene").count()
+    page.click("#build")
+    page.wait_for_selector("dialog[open]", state="detached")
+    doc = tl(page)
+    assert doc["aspect_ratio"] == "9:16" and all(c["type"] == "video" for c in doc["clips"])
+
+
+def test_ai_mode_with_an_unsupported_aspect_ratio_explains_itself(page):
+    write_storyboard(page, "Running shoes", preset="ecommerce")      # 4:5, which the video model cannot make
+    page.select_option("#sb-mode", "ai")
+    page.wait_for_selector(".create-error:has-text('aspect')")
+    assert page.locator("#gen-clips").count() == 0

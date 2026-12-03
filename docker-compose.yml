@@ -1,0 +1,9 @@
+services:
+  clipforge:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [backend/.env]      # create it first: copy backend/.env.example backend/.env
+    volumes: ["clipforge-data:/data"]
+    restart: unless-stopped
+volumes:
+  clipforge-data:

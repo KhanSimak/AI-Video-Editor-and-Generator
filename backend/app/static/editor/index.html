@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipForge Editor</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header class="top">
+  <h1>ClipForge <span>editor</span></h1>
+  <div class="proj">
+    <label>Aspect <select id="aspect"></select></label>
+    <label>Quality <select id="resolution"></select></label>
+    <label>FPS <select id="fps"></select></label>
+  </div>
+  <div id="status" class="status" role="status" aria-live="polite">Add some media to begin</div>
+  <div class="actions">
+    <button id="btn-create" class="primary strong" title="Write a script and storyboard from a description">✨ Create</button>
+    <button id="btn-undo" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+    <button id="btn-redo" title="Redo (Ctrl+Shift+Z)" disabled>↷ Redo</button>
+    <button id="btn-import" title="Load a timeline.json">Import</button>
+    <button id="btn-export" title="Save timeline.json">Export</button>
+    <button id="btn-new" title="Start over">New</button>
+    <button id="btn-preview" class="primary" title="Fast 480p draft">Preview</button>
+    <button id="btn-final" class="primary strong" title="Render at the chosen quality">Render final</button>
+    <input type="file" id="import-file" accept="application/json,.json" hidden>
+  </div>
+</header>
+
+<main class="grid">
+  <aside class="panel library" id="library">
+    <div class="panel-head">
+      <h2>Library</h2>
+      <label class="btn" for="upload-input">Upload</label>
+      <input type="file" id="upload-input" multiple hidden
+             accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.webm,.mkv,.mp3,.wav,.m4a,.aac,.ogg">
+    </div>
+    <div id="dropzone" class="dropzone">Drop pictures, videos or audio here</div>
+    <div id="assets" class="assets"></div>
+  </aside>
+
+  <section class="center">
+    <div class="preview-wrap">
+      <video id="player" controls playsinline></video>
+      <div id="stale" class="stale" hidden>Preview is out of date — press Preview</div>
+      <div id="render-msg" class="render-msg">Press <b>Preview</b> to see your video</div>
+    </div>
+
+    <form id="ai-bar" class="ai-bar panel" autocomplete="off">
+      <label class="sr" for="ai-text">Tell the AI what to change</label>
+      <input type="text" id="ai-text" maxlength="500" placeholder="Tell the AI what to change, e.g. “make the intro shorter” or “add a title &quot;Summer Sale&quot; at the start”">
+      <button id="ai-go" class="primary" type="submit">✨ Apply</button>
+      <div class="ai-chips" id="ai-chips"></div>
+      <div id="ai-result" class="ai-result" role="status" aria-live="polite"></div>
+    </form>
+
+    <div class="timeline-wrap panel">
+      <div class="panel-head">
+        <h2>Timeline</h2><span class="hint kbd">Ruler = seek · Space · S split</span>
+        <span class="legend"><i class="k image"></i>photo <i class="k video"></i>video <i class="k text"></i>title <i class="k caption"></i>caption</span>
+        <button id="btn-add-text" class="small">+ Title</button>
+        <button id="btn-add-caption" class="small">+ Caption</button>
+        <button id="btn-split" class="small" title="Split the clip at the playhead (S)">✂ Split</button>
+        <label class="zoom">Zoom <input type="range" id="zoom" min="6" max="90" value="24"></label>
+      </div>
+      <div class="scroller" id="scroller">
+        <div id="tl" class="tl"></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="panel inspector" id="inspector"></aside>
+</main>
+<dialog id="create" aria-label="Create a video">
+  <button id="create-close" class="x" aria-label="Close">✕</button>
+  <div id="create-body"></div>
+</dialog>
+<script type="module" src="editor.js"></script>
+</body>
+</html>
