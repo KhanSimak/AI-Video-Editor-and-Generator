@@ -20,7 +20,7 @@ from typing import Callable
 
 from .base import LLMError
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 HttpPost = Callable[[str, dict, dict, float], dict]
 

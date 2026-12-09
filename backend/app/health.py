@@ -84,6 +84,7 @@ def report(db, storage_root: str | os.PathLike, provider, writer, password_prote
         "video_provider": {"name": provider.name, "model": provider.model},
         "script_writer": {"name": writer.name, "model": writer.model},
         "gemini_key_set": bool(os.environ.get("GEMINI_API_KEY")),
+        "kling_key_set": bool(os.environ.get("KLING_API_KEY")),
         "password_protected": bool(os.environ.get("CLIPFORGE_BASIC_AUTH")) if password_protected is None else password_protected,
         "daily_ai_budget_usd": budget,
         "spent_today_usd": round(spent_today(db, time.time()), 4),

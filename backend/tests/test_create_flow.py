@@ -1,4 +1,4 @@
-"""Browser test of the Create dialog: brief -> storyboard -> edit scenes -> timeline -> render."""
+"""Browser test of the Create dialog: quick one-click flow, and the scene editor behind "Edit scenes first"."""
 import json
 import threading
 import urllib.request
@@ -64,18 +64,18 @@ def write_storyboard(page, text="Sunny 3-bedroom villa with a pool in Goa", pres
     assert page.locator(".preset").count() == 4
     page.click(f".preset[data-preset={preset}]")
     page.fill("#brief-text", text)
-    page.click("#brief-go")
+    page.click("#brief-edit")                                         # the scene editor; #brief-go is the one-click path
     page.wait_for_selector(".scene")
 
 
 def test_brief_needs_a_description(page):
     page.click("#btn-create")
     page.wait_for_selector(".preset")
-    assert page.is_disabled("#brief-go")
+    assert page.is_disabled("#brief-go") and page.is_disabled("#brief-edit")
     page.fill("#brief-text", "x")
-    assert page.is_enabled("#brief-go")
+    assert page.is_enabled("#brief-go") and page.is_enabled("#brief-edit")
     page.fill("#brief-text", "   ")
-    assert page.is_disabled("#brief-go")
+    assert page.is_disabled("#brief-go") and page.is_disabled("#brief-edit")
     assert page.locator(".pick input:checked").count() == 3         # uploaded photos are pre-selected
 
 
@@ -146,3 +146,84 @@ def test_ai_mode_with_an_unsupported_aspect_ratio_explains_itself(page):
     page.select_option("#sb-mode", "ai")
     page.wait_for_selector(".create-error:has-text('aspect')")
     assert page.locator("#gen-clips").count() == 0
+
+
+# ---------------------------------------------------------------- quick create (one click)
+def test_one_click_makes_a_video_from_photos(page):
+    page.click("#btn-create")
+    page.wait_for_selector(".preset")
+    assert page.locator("#brief-len, .seg").count() == 0              # photos set the length, so no length picker
+    assert "free" in page.inner_text("#photo-note").lower()
+    page.click(".preset[data-preset=social]")
+    page.click(".ex >> nth=0")                                        # an example fills the box
+    assert page.input_value("#brief-text") != ""
+    page.click("#brief-go")
+    page.wait_for_selector("dialog[open]", state="detached", timeout=60000)
+    doc = tl(page)
+    assert doc["aspect_ratio"] == "9:16" and len(doc["clips"]) == 3 and all(c["type"] == "image" for c in doc["clips"])
+    page.wait_for_function("document.querySelector('#status').textContent.startsWith('✓')")
+
+
+def test_one_click_with_ai_clips_asks_about_cost_then_builds(page):
+    page.click("#btn-create")
+    page.wait_for_selector(".preset")
+    page.click(".preset[data-preset=social]")
+    page.fill("#brief-text", "Launch of our budgeting app")
+    page.click("details.more summary")
+    page.select_option("#brief-mode", "ai")
+    assert page.locator(".seg-b").count() == 4                        # length choice appears for AI
+    seen = []
+    page.once("dialog", lambda d: (seen.append(d.message), d.accept()))
+    page.click("#brief-go")
+    page.wait_for_selector("dialog[open]", state="detached", timeout=60000)
+    assert seen and "$" in seen[0] and "estimate" in seen[0]
+    assert all(c["type"] == "video" for c in tl(page)["clips"])
+
+
+def test_declining_the_cost_keeps_the_storyboard(page):
+    page.click("#btn-create")
+    page.wait_for_selector(".preset")
+    page.click(".preset[data-preset=social]")
+    page.fill("#brief-text", "Launch of our budgeting app")
+    page.click("details.more summary")
+    page.select_option("#brief-mode", "ai")
+    page.once("dialog", lambda d: d.dismiss())
+    page.click("#brief-go")
+    page.wait_for_selector(".scene")                                  # nothing was spent; the scenes are there to review
+    assert page.locator("dialog[open]").count() == 1
+
+
+def test_one_click_failure_lands_in_the_scene_editor_with_the_reason(page):
+    page.click("#btn-create")
+    page.wait_for_selector(".preset")
+    page.click(".preset[data-preset=ecommerce]")                      # 4:5, which the video model cannot make
+    page.fill("#brief-text", "Running shoes")
+    page.click("details.more summary")
+    page.select_option("#brief-mode", "ai")
+    page.click("#brief-go")
+    page.wait_for_selector(".create-error:has-text('aspect')")
+    assert page.locator(".scene").count() >= 1 and page.locator("dialog[open]").count() == 1
+
+
+def test_no_photos_explains_and_offers_upload(browser, app):
+    ctx = browser.new_context(viewport={"width": 1400, "height": 900})
+    pg = ctx.new_page()
+    pg.goto(app + "/editor/")
+    pg.click("#btn-create")
+    pg.wait_for_selector(".preset")
+    assert "No photos yet" in pg.inner_text("#photo-note") and pg.locator("#brief-upload").count() == 1
+    assert pg.locator(".seg-b").count() == 4                          # no photos means AI, so length is offered
+    ctx.close()
+
+
+def test_photos_uploaded_while_the_dialog_is_open_are_ticked_automatically(browser, app, media):
+    ctx = browser.new_context(viewport={"width": 1400, "height": 900})
+    pg = ctx.new_page()
+    pg.goto(app + "/editor/")
+    pg.click("#btn-create")
+    pg.wait_for_selector("#brief-upload")
+    pg.set_input_files("#upload-input", [str(media / "room0.png"), str(media / "room1.png")])
+    pg.wait_for_selector(".pick input:checked >> nth=1")
+    assert pg.locator("#brief-upload").count() == 0 and "2 photos" in pg.inner_text("#photo-note")
+    assert pg.locator(".seg-b").count() == 0                          # now free mode: length picker disappears
+    ctx.close()

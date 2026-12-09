@@ -1,9 +1,24 @@
-// "Create" dialog: brief -> storyboard (scenes you can edit) -> timeline in the editor.
-// All the intelligence lives on the server (/presets, /storyboards/...); this file is only the UI.
+// "Create" dialog. Two ways in, same server endpoints (/presets, /storyboards/...):
+//   * Quick (default): pick a style, describe the video, press "Make my video". The dialog writes the storyboard,
+//     makes the clips if AI is needed, builds the timeline and closes, with plain-language progress.
+//   * Edit scenes first: the original storyboard editor (scene cards), for people who want control.
+// All the intelligence lives on the server; this file is only the UI.
+
+const EXAMPLES = {       // one-click starting points so nobody faces a blank box
+  real_estate: ["Sunny 3-bedroom villa with a private pool, 5 minutes from the beach", "Modern 2BHK apartment with a city view, ready to move in"],
+  ecommerce: ["Handmade leather wallet: slim, durable, made to last for years", "Wireless earbuds with 30-hour battery and a charging case"],
+  social: ["3 tips to save money from your first salary", "Behind the scenes: how we roast our coffee"],
+  marketing: ["Launch of our budgeting app that tracks spending automatically", "Why small businesses should automate their invoices"],
+};
+const LOOK = { "16:9": "Landscape · YouTube and websites", "9:16": "Vertical · Reels, Shorts and TikTok",
+               "4:5": "Portrait · Instagram feed and ads", "1:1": "Square · works in every feed" };
+const LENGTHS = [["", "Auto"], ["15", "15 s"], ["30", "30 s"], ["60", "60 s"]];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function initCreate({ h, $, fmt, state, loadTimeline }) {
   const dlg = $("#create"), body = $("#create-body");
-  let presets = [], sb = null, busy = false, error = "", pollTimer = null;
+  let presets = [], sb = null, busy = false, error = "", pollTimer = null, watchTimer = null, progress = null;
+  const known = new Set();                       // photo ids already seen, so new uploads get ticked automatically
   const brief = { preset: "real_estate", description: "", photos: new Set(), target: "", mode: "standard" };
 
   async function api(method, path, data) {
@@ -20,14 +35,22 @@ export function initCreate({ h, $, fmt, state, loadTimeline }) {
     error = "";
     try { presets = await api("GET", "/presets"); } catch (e) { error = e.message; }
     if (!brief.photos.size) for (const a of images()) brief.photos.add(a.id);
+    for (const a of images()) known.add(a.id);
     draw();
     if (!dlg.open) dlg.showModal();
+    clearInterval(watchTimer);                   // photos uploaded while the dialog is open appear and are ticked for you
+    watchTimer = setInterval(() => {
+      const fresh = images().filter((a) => !known.has(a.id));
+      if (!dlg.open || sb || progress || busy || !fresh.length) return;
+      for (const a of fresh) { known.add(a.id); brief.photos.add(a.id); }
+      draw();
+    }, 700);
   }
-  function close() { clearTimeout(pollTimer); dlg.close(); }
+  function close() { clearTimeout(pollTimer); clearInterval(watchTimer); dlg.close(); }
 
   function draw() {
     const errBox = h("p", { class: "create-error", id: "create-error", role: "alert" }, error);
-    body.replaceChildren(sb ? boardView() : briefView(), errBox);
+    body.replaceChildren(progress ? progressView() : sb ? boardView() : briefView(), errBox);
   }
   async function run(label, fn) {                       // one place for busy state + error display
     if (busy) return;
@@ -37,47 +60,120 @@ export function initCreate({ h, $, fmt, state, loadTimeline }) {
   }
   function setNote(text) { const n = $("#create-note"); if (n) n.textContent = text; }
 
-  // ------------------------------------------------------------- step 1: the brief
+  // ------------------------------------------------------------- the brief (quick create)
+  const selected = () => images().filter((a) => brief.photos.has(a.id));
+  const aiMode = () => !selected().length || brief.mode === "ai";   // no photo ticked means AI has to make the footage
+  const payload = () => {
+    const data = { description: brief.description, preset: brief.preset, mode: aiMode() ? "ai" : "standard",
+                   photo_asset_ids: selected().map((a) => a.id) };
+    if (aiMode() && brief.target) data.target_s = Number(brief.target);
+    return data;
+  };
+
   function briefView() {
-    const photos = images();
+    const photos = images(), picked = selected().length, ai = aiMode();
+    const ready = !!brief.description.trim();
     const wrap = h("div", { class: "create-brief" });
+    const preset = presets.find((p) => p.key === brief.preset);
     wrap.append(
-      h("h2", {}, "What video do you want to make?"),
+      h("h2", {}, "Make a video in one click"),
+      h("p", { class: "hint lead" }, "Choose a style, say what it is about, press the button. You can change anything in the editor afterwards."),
+      h("h3", {}, "1 · What kind of video?"),
       h("div", { class: "presets", role: "radiogroup", "aria-label": "Video type" },
         presets.map((p) => h("label", { class: "preset" + (brief.preset === p.key ? " on" : ""), "data-preset": p.key },
           h("input", { type: "radio", name: "preset", value: p.key, checked: brief.preset === p.key,
                        onchange: () => { brief.preset = p.key; draw(); } }),
-          h("b", {}, p.label), h("span", {}, p.blurb), h("small", {}, `${p.aspect_ratio} · about ${p.scene_s}s per scene`)))),
-      h("label", { class: "field" }, h("span", {}, "Describe the product, property or idea"),
-        h("textarea", { id: "brief-text", rows: 4, maxlength: 2000, value: brief.description,
-          placeholder: "e.g. Sunny 3-bedroom villa with a private pool, 5 minutes from the beach in Goa",
-          oninput: (e) => { brief.description = e.target.value; $("#brief-go").disabled = !brief.description.trim(); } })));
-    wrap.append(h("h3", {}, "Photos to use"));
-    wrap.append(photos.length
-      ? h("div", { class: "photo-pick" }, photos.map((a) => h("label", { class: "pick", title: a.meta.name },
+          h("b", {}, p.label), h("span", {}, p.blurb), h("small", {}, LOOK[p.aspect_ratio] || p.aspect_ratio)))),
+      h("h3", {}, "2 · What is it about?"),
+      h("textarea", { id: "brief-text", rows: 3, maxlength: 2000, value: brief.description, "aria-label": "Describe the video",
+        placeholder: "Describe the product, property or idea in a sentence or two",
+        oninput: (e) => { brief.description = e.target.value; const on = !!brief.description.trim();
+                          $("#brief-go").disabled = !on; $("#brief-edit").disabled = !on; } }),
+      h("div", { class: "examples" }, h("small", {}, "Need an idea? "),
+        (EXAMPLES[brief.preset] || []).map((ex, i) => h("button", { type: "button", class: "ex", "data-example": i,
+          onclick: () => { brief.description = ex; draw(); } }, ex))),
+      h("h3", {}, "3 · Photos"));
+    if (photos.length) {
+      wrap.append(
+        h("div", { class: "photo-pick" }, photos.map((a) => h("label", { class: "pick", title: a.meta.name },
           h("input", { type: "checkbox", "data-asset": a.id, checked: brief.photos.has(a.id),
-                       onchange: (e) => { e.target.checked ? brief.photos.add(a.id) : brief.photos.delete(a.id); } }),
-          h("img", { src: `/assets/${a.id}/file`, alt: a.meta.name, loading: "lazy" }))))
-      : h("p", { class: "hint" }, "No photos uploaded. Close this window and upload some, or continue without photos to use AI-generated video."));
-    wrap.append(h("div", { class: "two" },
-      h("label", { class: "field" }, h("span", {}, "Length in seconds (blank = automatic)"),
-        h("input", { type: "number", id: "brief-len", min: 10, max: 170, value: brief.target, placeholder: "auto",
-                     oninput: (e) => { brief.target = e.target.value; } })),
+                       onchange: (e) => { e.target.checked ? brief.photos.add(a.id) : brief.photos.delete(a.id); draw(); } }),
+          h("img", { src: `/assets/${a.id}/file`, alt: a.meta.name, loading: "lazy" })))),
+        h("p", { class: "hint", id: "photo-note" }, picked && !ai
+          ? `We'll turn ${picked === 1 ? "your photo" : `your ${picked} photos`} into the video, one scene each. Free, no AI needed. Untick any you don't want.`
+          : picked ? "AI will make the clips from your photos (this costs money)."
+                   : "No photo ticked, so AI will make the footage (this costs money). Tick a photo to make it free."));
+    } else {
+      wrap.append(h("div", { class: "nophotos" },
+        h("p", { class: "hint", id: "photo-note" }, "No photos yet. Upload some and we'll turn them into a free video, or carry on and AI will make the footage for you (this costs money)."),
+        h("button", { type: "button", id: "brief-upload", onclick: () => $("#upload-input").click() }, "Upload photos")));
+    }
+    if (ai) {                                             // length only matters when AI invents the scenes
+      wrap.append(h("div", { class: "lenrow" }, h("span", {}, "Length"),
+        h("div", { class: "seg", role: "radiogroup", "aria-label": "Video length" }, LENGTHS.map(([v, l]) =>
+          h("button", { type: "button", class: "seg-b" + (brief.target === v ? " on" : ""), "data-len": v,
+                        "aria-pressed": String(brief.target === v), onclick: () => { brief.target = v; draw(); } }, l)))));
+    }
+    wrap.append(h("details", { class: "more" }, h("summary", {}, "More options"),
       h("label", { class: "field" }, h("span", {}, "How to make the video"),
-        h("select", { id: "brief-mode", onchange: (e) => { brief.mode = e.target.value; } },
-          h("option", { value: "standard", selected: brief.mode === "standard" }, "Standard: animate my photos (free)"),
-          h("option", { value: "ai", selected: brief.mode === "ai" }, "AI: generate video clips (costs money)")))));
+        h("select", { id: "brief-mode", disabled: !picked, onchange: (e) => { brief.mode = e.target.value; draw(); } },
+          h("option", { value: "standard", selected: !ai }, "Animate my photos (free)"),
+          h("option", { value: "ai", selected: ai }, "AI: generate video clips (costs money)")))));
     wrap.append(h("div", { class: "btnrow" },
       h("button", { onclick: close }, "Cancel"),
-      h("button", { class: "primary strong", id: "brief-go", disabled: !brief.description.trim(),
-        onclick: () => run("Writing your storyboard…", async () => {
-          const data = { description: brief.description, preset: brief.preset, mode: brief.mode,
-                         photo_asset_ids: images().filter((a) => brief.photos.has(a.id)).map((a) => a.id) };
-          if (brief.target) data.target_s = Number(brief.target);
-          sb = await api("POST", "/storyboards", data);
-        }) }, "Write storyboard"),
+      h("span", { class: "grow" }),
+      h("button", { id: "brief-edit", disabled: !ready, title: "Write the storyboard and review every scene before making the video",
+        onclick: () => run("Writing your storyboard…", async () => { sb = await api("POST", "/storyboards", payload()); }) }, "Edit scenes first"),
+      h("button", { class: "primary strong", id: "brief-go", disabled: !ready, onclick: makeIt }, "✨ Make my video"),
       h("span", { id: "create-note", class: "hint" }, "")));
     return wrap;
+  }
+
+  // ------------------------------------------------------------- make it: storyboard -> clips -> timeline
+  function progressView() {
+    const wrap = h("div", { class: "create-progress", role: "status", "aria-live": "polite" });
+    wrap.append(h("h2", {}, "Making your video…"),
+      h("ol", { class: "steps", id: "progress-steps" }, progress.steps.map((label, i) =>
+        h("li", { class: i < progress.at ? "done" : i === progress.at ? "now" : "" }, label,
+          i === progress.at && progress.note ? h("small", {}, ` · ${progress.note}`) : null))),
+      h("p", { class: "hint" }, "Photo videos take under a minute. AI clips can take a few minutes. You can close this window; your storyboard is saved."),
+      h("div", { class: "btnrow" }, h("button", { id: "progress-cancel", onclick: close }, "Close")));
+    return wrap;
+  }
+  const step = (i, note = "") => { progress.at = i; progress.note = note; draw(); };
+
+  async function makeIt() {
+    if (busy) return;
+    busy = true; error = "";
+    const ai = aiMode();
+    progress = { steps: ["Writing your script and scenes", ...(ai ? ["Making your video clips"] : []), "Putting your video together"], at: 0, note: "" };
+    draw();
+    try {
+      sb = await api("POST", "/storyboards", payload());
+      if (ai) {
+        if (sb.ai.error) throw new Error(`${sb.ai.error} You can tick a photo to make this video for free.`);
+        const todo = unfinished().length;
+        if (!confirm(`Make ${todo} AI clip${todo > 1 ? "s" : ""} with ${sb.ai.provider}?\nEstimated cost: about $${sb.ai.estimate_usd.toFixed(2)} (an estimate, not a quote).`)) {
+          progress = null; busy = false; draw(); return;             // storyboard stays saved; shown below
+        }
+        step(1, "starting");
+        sb = await api("POST", `/storyboards/${sb.id}/clips`, {});
+        while (working()) {
+          const done = sb.scenes.filter((s) => s.clip && s.clip.state === "done").length;
+          step(1, `${done} of ${sb.scenes.length} clips ready`);
+          await sleep(1500);
+          if (!dlg.open) { progress = null; busy = false; return; }  // closed: clips keep going, reopen to continue
+          sb = await api("GET", `/storyboards/${sb.id}`);
+        }
+        if (unfinished().length) throw new Error("Some clips could not be made. Check the scenes below and try again.");
+      }
+      step(progress.steps.length - 1);
+      const out = await api("POST", `/storyboards/${sb.id}/timeline`, {});
+      progress = null; sb = null; busy = false;
+      loadTimeline(out.timeline); close();
+      return;
+    } catch (e) { error = e.message; }
+    progress = null; busy = false; draw();                          // any failure leaves you in the scene editor with the work saved
   }
 
   // ------------------------------------------------------------- step 2: edit the storyboard
@@ -146,7 +242,7 @@ export function initCreate({ h, $, fmt, state, loadTimeline }) {
 
   function footer() {
     const ai = sb.mode === "ai", todo = unfinished();
-    const row = h("div", { class: "btnrow board-foot" }, h("button", { id: "back", onclick: () => { sb = null; error = ""; draw(); } }, "← New brief"));
+    const row = h("div", { class: "btnrow board-foot" }, h("button", { id: "back", onclick: () => { sb = null; error = ""; draw(); } }, "← Back"));
     if (ai) {
       const cost = sb.ai.estimate_usd;
       row.append(sb.ai.error ? h("span", { class: "create-error" }, sb.ai.error)

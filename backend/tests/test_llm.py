@@ -140,3 +140,31 @@ def test_get_writer_selection(monkeypatch):
     assert get_writer("gemini").name == "gemini"
     with pytest.raises(ValueError, match="unknown LLM"):
         get_writer("nope")
+
+
+def test_default_text_model_is_flash_lite_and_is_the_one_called(monkeypatch):
+    from app.llm.gemini import DEFAULT_MODEL
+    assert DEFAULT_MODEL == "gemini-3.5-flash-lite"
+    monkeypatch.setenv("GEMINI_API_KEY", "KEY")
+    monkeypatch.delenv("CLIPFORGE_LLM_MODEL", raising=False)
+    client = GeminiClient.from_env()
+    assert client.model == "gemini-3.5-flash-lite"
+    urls = []
+    client.http_post = lambda url, headers, payload, timeout: (urls.append(url), reply(GOOD))[1]
+    client.complete_json("SYS", "USER")
+    assert urls == [URL.format(model="gemini-3.5-flash-lite")]
+
+
+def test_env_var_overrides_the_text_model_and_is_the_one_called(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "KEY")
+    monkeypatch.setenv("CLIPFORGE_LLM_MODEL", "my-other-model")
+    client = GeminiClient.from_env()
+    urls = []
+    client.http_post = lambda url, headers, payload, timeout: (urls.append(url), reply(GOOD))[1]
+    client.complete_json("SYS", "USER")
+    assert client.model == "my-other-model" and urls == [URL.format(model="my-other-model")]
+
+
+def test_video_provider_model_is_unchanged():
+    from app.providers.gemini import DEFAULT_MODEL as VIDEO_MODEL, ENDPOINT
+    assert VIDEO_MODEL == "gemini-omni-1.1-flash" and ENDPOINT.endswith("/v1beta/interactions")

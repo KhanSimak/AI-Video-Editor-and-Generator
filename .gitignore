@@ -34,3 +34,5 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+
+backend/smoke_hfspace.mp4
