@@ -299,6 +299,7 @@ For a public link, any host that runs a container with a persistent disk works (
 | Preview button disabled | Timeline invalid; read the red status line |
 | `.env` ignored | Must be named `.env` and live in `backend\` (or the folder you run from), or set `CLIPFORGE_ENV_FILE` |
 | Gemini errors | Check `GEMINI_API_KEY`, set `CLIPFORGE_LLM_MODEL`; send me the error text |
+| A video "won't upload" | Allowed video types: mp4, mov, webm, mkv, m4v, avi, 3gp, mts, m2ts, ts, mpg, mpeg, wmv, flv, ogv; files up to 200 MB (trim or compress bigger phone videos). The reason is shown in red in the status bar. Videos go in the **Library**: add them to the timeline with **+ Clip**. Quick create (✨ Create) builds from *photos*, so it does not list videos |
 | `HF_TOKEN is not set` | Create a free token at huggingface.co/settings/tokens and put it in `.env` |
 | "free Hugging Face GPU quota for today is used up" | Wait about 24 hours, or use your own Colab/GPU link in `CLIPFORGE_HF_SPACE` |
 | "could not find a video endpoint" / "needs more inputs" | Run `python scripts\smoke_hfspace.py --info`, then set `CLIPFORGE_HF_API_NAME` / `CLIPFORGE_HF_EXTRA` |

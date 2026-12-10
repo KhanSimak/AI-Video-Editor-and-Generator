@@ -227,3 +227,25 @@ def test_photos_uploaded_while_the_dialog_is_open_are_ticked_automatically(brows
     assert pg.locator("#brief-upload").count() == 0 and "2 photos" in pg.inner_text("#photo-note")
     assert pg.locator(".seg-b").count() == 0                          # now free mode: length picker disappears
     ctx.close()
+
+
+def test_uploading_a_video_works_and_quick_create_explains_it_uses_photos(browser, app, media, tmp_path):
+    import subprocess
+    mp4 = tmp_path / "holiday.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4)], check=True)
+    avi = tmp_path / "old.avi"
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2",
+                    str(avi)], check=True)
+    ctx = browser.new_context(viewport={"width": 1400, "height": 900})
+    pg = ctx.new_page()
+    pg.goto(app + "/editor/")
+    pg.set_input_files("#upload-input", [str(mp4), str(avi)])        # both are videos; .avi used to be refused
+    pg.wait_for_selector(".asset:has-text('old.avi')")
+    assert pg.locator(".asset:has-text('video')").count() == 2
+    pg.click("#btn-create")
+    pg.wait_for_selector("#photo-note")
+    note = pg.inner_text("#photo-note")
+    assert "2 videos in your library" in note and "+ Clip" in note   # no more silent "No photos yet"
+    assert pg.locator(".pick input").count() == 0
+    ctx.close()

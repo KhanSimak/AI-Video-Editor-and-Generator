@@ -61,6 +61,13 @@ export function initCreate({ h, $, fmt, state, loadTimeline }) {
   function setNote(text) { const n = $("#create-note"); if (n) n.textContent = text; }
 
   // ------------------------------------------------------------- the brief (quick create)
+  const videos = () => state.assets.filter((a) => a.meta?.media === "video");
+  function pickPhotos() {                          // the shared upload box also takes video/audio; here only pictures make sense
+    const input = $("#upload-input"), all = input.accept;
+    input.accept = ".jpg,.jpeg,.png,.webp";
+    input.click();
+    setTimeout(() => { input.accept = all; }, 0);   // the picker has already opened with the photo filter
+  }
   const selected = () => images().filter((a) => brief.photos.has(a.id));
   const aiMode = () => !selected().length || brief.mode === "ai";   // no photo ticked means AI has to make the footage
   const payload = () => {
@@ -105,8 +112,10 @@ export function initCreate({ h, $, fmt, state, loadTimeline }) {
                    : "No photo ticked, so AI will make the footage (this costs money). Tick a photo to make it free."));
     } else {
       wrap.append(h("div", { class: "nophotos" },
-        h("p", { class: "hint", id: "photo-note" }, "No photos yet. Upload some and we'll turn them into a free video, or carry on and AI will make the footage for you (this costs money)."),
-        h("button", { type: "button", id: "brief-upload", onclick: () => $("#upload-input").click() }, "Upload photos")));
+        h("p", { class: "hint", id: "photo-note" },
+          (videos().length ? `You have ${videos().length} video${videos().length > 1 ? "s" : ""} in your library, but Quick create makes videos from photos. Add your own videos to the timeline with “+ Clip” in the Library. ` : "")
+          + "No photos yet. Upload some and we'll turn them into a free video, or carry on and AI will make the footage for you (this costs money)."),
+        h("button", { type: "button", id: "brief-upload", onclick: pickPhotos }, "Upload photos")));
     }
     if (ai) {                                             // length only matters when AI invents the scenes
       wrap.append(h("div", { class: "lenrow" }, h("span", {}, "Length"),

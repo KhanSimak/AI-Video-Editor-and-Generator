@@ -101,3 +101,15 @@ def test_clip_is_closed_before_ffprobe_reads_it(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", spy)
     assert probe_duration(mp4) == pytest.approx(2.0, abs=0.2)
     assert held == [], "the temp file was still open while ffprobe ran"
+
+
+@pytest.mark.parametrize("ext", [".m4v", ".avi", ".3gp", ".mts", ".mpg", ".wmv", ".flv", ".MOV", ".MP4"])
+def test_phone_camera_and_older_video_formats_are_accepted(env, ext):
+    db, st, tmp = env
+    data = make(tmp, "src" + ext, "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2",
+                "-an", *(["-c:v", "libx264", "-pix_fmt", "yuv420p"] if ext == ".3gp" else []))
+    # picture only: sample audio codecs vary by container and encoder build, and are not what is tested;
+    # 3gp's default H.263 only allows a few sizes, so that sample uses H.264 (which is what phones record)
+    a = save_upload(db, st, "holiday" + ext, data)
+    assert a["meta"]["media"] == "video" and (a["meta"]["width"], a["meta"]["height"]) == (320, 240)
+    assert a["duration_s"] == pytest.approx(2, abs=0.3)

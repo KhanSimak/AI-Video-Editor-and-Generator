@@ -12,8 +12,11 @@ from .media import MediaError, probe
 from .storage import LocalStorage
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
-ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov", ".webm", ".mkv",
-               ".mp3", ".wav", ".m4a", ".aac", ".ogg"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+# Phone, camera, screen-recorder and older formats too; FFmpeg decodes all of these.
+VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi", ".3gp", ".mts", ".m2ts", ".ts",
+             ".mpg", ".mpeg", ".wmv", ".flv", ".ogv"}
+ALLOWED_EXT = IMAGE_EXT | VIDEO_EXT | {".mp3", ".wav", ".m4a", ".aac", ".ogg"}
 
 
 class UploadError(Exception):
@@ -45,7 +48,7 @@ def save_upload(db: Database, storage: LocalStorage, filename: str, data: bytes,
         storage.path_of(key).unlink(missing_ok=True)
         raise UploadError(f"cannot read this file: {exc}") from None
     if info.has_video and info.width and info.height:
-        media = "image" if ext in {".jpg", ".jpeg", ".png", ".webp"} else "video"
+        media = "image" if ext in IMAGE_EXT else "video"
     elif info.has_audio:
         media = "audio"
     else:
